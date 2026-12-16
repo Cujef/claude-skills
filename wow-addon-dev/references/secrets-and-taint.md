@@ -108,16 +108,31 @@ curve to map the percentage to something displayable. `CurveConstants.ScaleTo100
 `.ZeroToOne`, `.Reverse`, `.ReverseTo100` are prebuilt; build custom ones once at load:
 
 ```lua
+-- Built once at load. A Step curve does no interpolation: the result is the value of the
+-- last point whose x is <= the input ("points promote on exact matches"), so exactly 30%
+-- is already green here. Input is a fraction, 0 to 1.
 local hpColor = C_CurveUtil.CreateColorCurve()
-hpColor:AddPoint(0.0, CreateColor(1, 0, 0))
-hpColor:AddPoint(0.5, CreateColor(1, 1, 0))
-hpColor:AddPoint(1.0, CreateColor(0, 1, 0))
+hpColor:SetType(Enum.LuaCurveType.Step)
+hpColor:AddPoint(0.0, CreateColor(0.9, 0.1, 0.1))   -- below 30%: red
+hpColor:AddPoint(0.3, CreateColor(0.1, 0.8, 0.1))   -- 30% and above: green
 
-local color = UnitHealthPercent(unit, true, hpColor)   -- a (possibly secret) colour
-bar:GetStatusBarTexture():SetVertexColor(color:GetRGB())
+local function UpdateHealth(bar, unit)
+    bar:SetMinMaxValues(0, UnitHealthMax(unit))
+    bar:SetValue(UnitHealth(unit))                                   -- length
+    local color = UnitHealthPercent(unit, true, hpColor)             -- colour object
+    bar:GetStatusBarTexture():SetVertexColor(color:GetRGB())
+    bar.Text:SetFormattedText("%d%%",                                -- "42%"
+        UnitHealthPercent(unit, true, CurveConstants.ScaleTo100))
+end
 ```
 
-"Turn red below 35%" is a step curve, not an `if`. The decision happens in the engine.
+"Turn red below 30%" is a step curve, not an `if`: the decision happens in the engine and
+Lua never sees the number. Leave the curve type at its default (linear) for a smooth
+gradient instead. `SetFormattedText` is flagged as accepting secret arguments, so the
+format happens engine-side; `"%d"` truncates, which keeps the text consistent with the
+threshold. Blizzard's own UI has no caller that combines a colour curve with
+`UnitHealthPercent`, so list "colour and text update correctly in combat" first in the
+user's test steps for code like this.
 
 **Missing health / deficit text.** `UnitHealthMissing(unit)` instead of max minus current.
 

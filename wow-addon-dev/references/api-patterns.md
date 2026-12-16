@@ -108,7 +108,9 @@ Settings.RegisterAddOnCategory(category)
 - A fully custom page: build a frame and `Settings.RegisterCanvasLayoutCategory(frame, name)`.
   Reserve this for things the standard controls cannot express (a list editor, a preview).
 - Register in `ADDON_LOADED`, after the saved table exists, since the setting binds to it.
-- Opening the panel is blocked in combat; defer and tell the player.
+- `Settings.OpenToCategory` calls `C_SettingsUtil.OpenSettingsPanel`, which is flagged
+  `HasRestrictions` and does nothing when refused. Treat it as unavailable in combat:
+  defer and tell the player.
 
 Authoritative walkthrough: `Blizzard_Settings_Shared/Blizzard_ImplementationReadme.lua`.
 

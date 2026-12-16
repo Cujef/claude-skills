@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = "https://github.com/Gethe/wow-ui-source"
@@ -60,18 +61,31 @@ def interface_number(version):
 
 def read_version():
     f = ROOT / "version.txt"
-    return f.read_text().strip().splitlines()[0] if f.exists() else None
+    if not f.exists():
+        sys.exit(f"{f} is missing: the clone is incomplete (interrupted or concurrent sync?). "
+                 f"Run `wowapi.py sync` again; if it keeps failing, delete {ROOT} and resync.")
+    return f.read_text().strip().splitlines()[0]
 
 
 def cmd_sync(a):
+    # Two sessions syncing the same cache at once collide on git's lock files.
+    locks = []
+    for _ in range(4):
+        locks = list((ROOT / ".git").glob("*.lock")) if (ROOT / ".git").exists() else []
+        if not locks:
+            break
+        time.sleep(5)
+    if locks:
+        sys.exit(f"Another git process holds a lock in {ROOT}/.git ({locks[0].name}). "
+                 f"If none is running, delete the lock file and retry.")
     if not (ROOT / ".git").exists():
         ROOT.parent.mkdir(parents=True, exist_ok=True)
-        r = subprocess.run(["git", "clone", "--depth", "1", "--filter=blob:none",
+        r = subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--filter=blob:none",
                             "-b", a.branch, REPO, str(ROOT)])
         if r.returncode != 0:
             sys.exit("clone failed (network? the host must allow github.com)")
     else:
-        git("fetch", "--depth", "1", "origin",
+        git("fetch", "--quiet", "--depth", "1", "origin",
             f"+refs/heads/{a.branch}:refs/remotes/origin/{a.branch}", capture=False)
         git("checkout", "-q", "-B", a.branch, f"origin/{a.branch}")
     cmd_version(a)
@@ -156,13 +170,16 @@ def parse_doc_file(path):
     return table if isinstance(table, dict) else None
 
 
+INDEX_VERSION = 2
+
+
 def build_index():
     need_clone()
     head = git("rev-parse", "HEAD")
     cache = ROOT / ".git" / "wowapi-index.json"
     if cache.exists():
         data = json.loads(cache.read_text())
-        if data.get("head") == head:
+        if data.get("head") == head and data.get("v") == INDEX_VERSION:
             return data["entries"]
     entries = []
     docdir = ROOT / DOCS
@@ -194,7 +211,15 @@ def build_index():
                     full = f"{e_ns}.{e['Name']}" if e_ns else e["Name"]
                 entries.append({"kind": kind[:-1], "full": full, "name": e["Name"],
                                 "file": f.name, "data": e})
-    cache.write_text(json.dumps({"head": head, "entries": entries}))
+        for e in t.get("Tables") or []:
+            if isinstance(e, dict) and "Name" in e:
+                entries.append({"kind": "Table", "full": e["Name"], "name": e["Name"],
+                                "file": f.name, "data": e})
+        for e in t.get("Predicates") or []:
+            if isinstance(e, dict) and "Name" in e:
+                entries.append({"kind": "Predicate", "full": e["Name"], "name": e["Name"],
+                                "file": f.name, "data": e})
+    cache.write_text(json.dumps({"head": head, "v": INDEX_VERSION, "entries": entries}))
     return entries
 
 
@@ -240,9 +265,6 @@ def explain(d):
         notes.append("addon code may NOT pass secret values to this")
     if d.get("SecretReturns") or any(k.startswith("SecretWhen") for k in d):
         notes.append("return values can be SECRET (display only; no compare/arithmetic/concat)")
-    if d.get("RequiresNonSecretAura"):
-        notes.append("returns nil while the aura is secret (indistinguishable from 'absent'); "
-                     "check C_Secrets.ShouldSpellAuraBeSecret first")
     if d.get("SecretPayloads"):
         notes.append("event payload can be SECRET")
     if d.get("IsProtectedFunction"):
@@ -257,20 +279,64 @@ def explain(d):
     return notes
 
 
+def print_table(e):
+    d = e["data"]
+    kind = d.get("Type", "Table")
+    if kind == "Enumeration":
+        print(f"ENUM Enum.{e['full']}")
+        for f in d.get("Fields") or []:
+            if isinstance(f, dict):
+                doc = "  -- " + " ".join(map(str, f["Documentation"])) if f.get("Documentation") else ""
+                print(f"    {f.get('Name')} = {f.get('EnumValue')}{doc}")
+    elif kind == "Constants":
+        print(f"CONSTANTS Constants.{e['full']}")
+        for f in d.get("Values") or []:
+            if isinstance(f, dict):
+                print(f"    {f.get('Name')} = {f.get('Value')}")
+    else:
+        print(f"{kind.upper()} {e['full']}")
+        for f in d.get("Fields") or []:
+            if not isinstance(f, dict):
+                continue
+            extra = [k for k in f if k.startswith(("Secret", "Never", "Conditional"))]
+            doc = "  -- " + " ".join(map(str, f["Documentation"])) if f.get("Documentation") else ""
+            print(f"    {f.get('Name')}: {f.get('Type')}{'?' if f.get('Nilable') else ''}"
+                  + (f"  [{', '.join(extra)}]" if extra else "") + doc)
+        for a_ in d.get("Arguments") or []:
+            if isinstance(a_, dict):
+                print(f"    arg {a_.get('Name')}: {a_.get('Type')}")
+    flags = flag_text(d)
+    if flags:
+        print("    flags: " + ", ".join(flags))
+    print(f"    [{e['file']}]")
+
+
 def cmd_api(a):
     entries = build_index()
+    predicates = {e["name"]: e["data"] for e in entries if e["kind"] == "Predicate"}
+    entries = [e for e in entries if e["kind"] != "Predicate"]
     q = a.name.lower()
-    hits = [e for e in entries
-            if (e["name"].lower() == q or e["full"].lower() == q) if a.exact] if a.exact else \
-           [e for e in entries if q in e["full"].lower()]
+    if a.exact:
+        hits = [e for e in entries if e["name"].lower() == q or e["full"].lower() == q]
+        if not hits and ":" in q:
+            # Widget methods live on the base type that defines them
+            # (Texture:SetDesaturated is documented as TextureBase:SetDesaturated).
+            method = q.split(":", 1)[1]
+            hits = [e for e in entries if ":" in e["full"] and e["name"].lower() == method]
+    else:
+        hits = [e for e in entries if q in e["full"].lower()]
     # exact-name matches first, then shorter names
     hits.sort(key=lambda e: (e["name"].lower() != q and e["full"].lower() != q, len(e["full"])))
     if not hits:
-        print(f"No documented function or event matches '{a.name}' in build {read_version()}.")
-        print(f"Some engine globals are undocumented; try: wowapi.py exists {a.name}")
-        sys.exit(1)
+        print(f"No documented function, event or type matches '{a.name}' in build {read_version()}.")
+        print(f"Lua-defined helpers (Settings.*, MenuUtil.*, mixins) and some engine globals are "
+              f"not in the docs; try: wowapi.py exists {a.name}")
+        return
     for e in hits[:a.limit]:
         d = e["data"]
+        if e["kind"] == "Table":
+            print_table(e)
+            continue
         if e["kind"] == "Event":
             print(f"EVENT {e['full']}({fmt_params(d.get('Payload'))})")
         else:
@@ -281,6 +347,15 @@ def cmd_api(a):
             print("    flags: " + ", ".join(flags))
         for n in explain(d):
             print("    * " + n)
+        for k in d:
+            if k in predicates:
+                pd = predicates[k]
+                mode = f" (on failure: {pd['FailureMode']})" if pd.get("FailureMode") else ""
+                text = " ".join(map(str, pd.get("Documentation") or []))
+                if text:
+                    print(f"    * {k}{mode}: {text}")
+                elif mode:
+                    print(f"    * {k}{mode}")
         for line in d.get("Documentation") or []:
             print("    doc: " + str(line))
         print(f"    [{e['file']}]")
@@ -296,13 +371,17 @@ def cmd_grep(a):
     if a.glob:
         args[-1:] = [f":(glob)Interface/**/{a.glob}"]
     out = git(*args, check=False)
-    lines = [l for l in out.splitlines() if a.docs or "APIDocumentationGenerated" not in l]
+    every = out.splitlines()
+    lines = [l for l in every if a.docs or "APIDocumentationGenerated" not in l]
+    if not lines and every:
+        print("(matches only in the generated API docs; `wowapi.py api <name>` reads those better)")
+        lines = every
     for l in lines[:a.limit]:
         print(l[:240])
     if len(lines) > a.limit:
         print(f"... {len(lines) - a.limit} more lines (raise -n or narrow the pattern)")
     if not lines:
-        sys.exit(1)
+        print("no matches")
 
 
 # The mirror keeps every game flavor's files in one tree. On a retail branch,
@@ -329,6 +408,10 @@ def cmd_exists(a):
     retail = not git("rev-parse", "--abbrev-ref", "HEAD").startswith("classic")
     missing = 0
     for name in a.names:
+        if re.search(r"[\\/]", name) or re.search(r"\.(tga|blp|png|ogg|mp3|ttf)$", name, re.I):
+            print(f"{'UNKNOWN':<10} {name}: art, sound and font files are not part of the UI "
+                  f"source, so paths cannot be verified here. Check in game or use a file ID.")
+            continue
         n = re.escape(name)
         status, detail = "MISSING", ""
         if name in documented:
@@ -360,7 +443,6 @@ def cmd_exists(a):
                       f"for this flavor (build {read_version()}). Treat it as removed or "
                       f"misspelled; `wowapi.py api {name.split('.')[-1]}` may show where it moved.")
         print(f"{status:<10} {name}: {detail}")
-    sys.exit(1 if missing else 0)
 
 
 def main():

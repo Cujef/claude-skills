@@ -57,6 +57,10 @@ python3 scripts/wowapi.py exists GetSpellInfo WowScrollBoxList NORMAL_FONT_COLOR
 python3 scripts/wowapi.py grep 'Settings.RegisterAddOnSetting' -g '*.lua'   # how Blizzard uses it
 ```
 
+`api` also prints enums and structures (`api AddOnRestrictionType -x`, `api UnitAuraUpdateInfo -x`)
+and explains each restriction flag. Lua-side helpers (`Settings.*`, `MenuUtil.*`, mixins)
+are not in the generated docs: confirm those with `exists` and read them with `grep`.
+
 Use it for every API function, event, template, font, or global you are not certain of in
 the current build, and always for anything combat-related (read the flags). `exists`
 answers "was this removed?"; `grep` shows real calling code, which is the best
@@ -84,6 +88,12 @@ easy to get wrong: namespace per file, defaults-merge saved variables with a sch
 number, event dispatch, Settings-panel options, compartment entry, slash command, a
 lazily built native window with ScrollBox list, Esc-to-close, saved position, an
 out-of-combat queue, a locale table, luacheck config, and release packaging.
+
+Scale the structure to the request. A small HUD element or a single-purpose tweak is one
+Lua file plus the TOC: keep the same habits (namespace, `ADDON_LOADED` defaults merge,
+Settings registration, combat deferral) but skip the window, the folders, and the
+packaging files unless asked. For those, put strings in a small `L` table at the top of
+the file so they are in one place without a locale folder.
 
 Rules that hold for all WoW Lua, with the reason each one matters:
 

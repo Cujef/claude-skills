@@ -152,6 +152,26 @@ def live_interface(override):
     return None
 
 
+def make_syntax_checker():
+    """Return (check(src, name) -> error or None, description), or (None, why not)."""
+    try:
+        import importlib
+        rt = importlib.import_module("lupa.lua51").LuaRuntime()
+        load = rt.eval("function(s, n) local f, e = loadstring(s, '=' .. n) return e end")
+        return (lambda src, name: load(src, name)), "Lua 5.1 via lupa"
+    except Exception:
+        pass
+    import shutil
+    import subprocess
+    luac = shutil.which("luac5.1") or shutil.which("luac51")
+    if luac:
+        def check(src, name):
+            r = subprocess.run([luac, "-p", "-"], input=src, text=True, capture_output=True)
+            return r.stderr.strip() or None if r.returncode else None
+        return check, "luac5.1"
+    return None, "not run (pip install lupa, or install luac5.1, to enable)"
+
+
 # --- TOC -------------------------------------------------------------------
 
 def check_toc(toc, addon_dir, live):
@@ -322,6 +342,7 @@ def main():
     secret, from_clone = secret_apis()
     ctx = {"retail": retail, "secret": secret, "declared_globals": declared, "addon_name": addon.name}
     all_src = ""
+    syntax, syntax_how = make_syntax_checker()
     for f in sorted(addon.rglob("*.lua")):
         rel = f.relative_to(addon).as_posix()
         if re.search(r"(^|/)(libs?|libraries|externals?|\.release|\.git)/", rel, re.I):
@@ -330,6 +351,12 @@ def main():
         all_src += src
         if rel.lower() not in included:
             report("WARN", rel, 1, "file is not listed in any TOC or XML include, so it never loads")
+        if syntax:
+            err = syntax(src, rel)
+            if err:
+                m = re.search(r":(\d+):\s*(.*)", str(err))
+                report("ERROR", rel, int(m.group(1)) if m else 1,
+                       "Lua 5.1 syntax error: " + (m.group(2) if m else str(err)))
         check_lua(f, rel, src, ctx)
 
     for key in ("savedvariables", "savedvariablespercharacter"):
@@ -348,7 +375,8 @@ def main():
     counts = {k: sum(1 for f in findings if f[0] == k) for k in order}
     print(f"\n{counts['ERROR']} error(s), {counts['WARN']} warning(s), {counts['INFO']} note(s). "
           f"Interface checked against: {live or 'unknown'}. "
-          f"Secret-API list: {'wow-ui-source clone' if from_clone else 'built-in fallback'}.")
+          f"Secret-API list: {'wow-ui-source clone' if from_clone else 'built-in fallback'}. "
+          f"Syntax check: {syntax_how}.")
     print("Static checks only. The addon still has to be loaded in the client with "
           "/console scriptErrors 1 before it can be called working.")
     sys.exit(1 if counts["ERROR"] else 0)
