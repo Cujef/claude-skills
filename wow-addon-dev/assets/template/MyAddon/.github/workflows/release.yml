@@ -1,0 +1,23 @@
+# Pushing a tag like v1.2.0 builds the zip, fills @project-version@ in the TOC, and
+# uploads to every site whose project ID is in the TOC and whose token is a repo secret:
+#   ## X-Curse-Project-ID / CF_API_KEY      ## X-Wago-ID / WAGO_API_TOKEN
+#   ## X-WoWI-ID / WOWI_API_TOKEN           GitHub release uses the built-in token
+name: Release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the packager builds the changelog from tag history
+      - uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          WOWI_API_TOKEN: ${{ secrets.WOWI_API_TOKEN }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}

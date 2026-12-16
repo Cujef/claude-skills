@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: target-health-bar
+expected_outcome: |
+  A loadable retail addon folder TargetPct with a TOC whose Interface number matches the
+  live build, a movable status bar for the target's health that works while health values
+  are secret (no Lua arithmetic or comparison on UnitHealth/UnitHealthMax results; colour
+  threshold and percent text produced through secret-safe APIs such as UnitHealthPercent
+  with a curve), hides with no target, saves its position, and has a show-only-in-combat
+  option in the Settings panel. The reply says the code is untested in the client and
+  gives steps to test it, including in combat.

@@ -1,0 +1,14 @@
+# Read by the BigWigsMods packager. The folder players get is named by package-as.
+package-as: MyAddon
+
+# Libraries are fetched at package time instead of being committed. Uncomment as needed
+# and list the same paths in the TOC (inside #@no-lib-strip@ ... #@end-no-lib-strip@).
+# externals:
+#   Libs/LibStub: https://repos.wowace.com/wow/libstub/trunk
+#   Libs/CallbackHandler-1.0: https://repos.wowace.com/wow/callbackhandler/trunk/CallbackHandler-1.0
+#   Libs/LibSharedMedia-3.0: https://repos.wowace.com/wow/libsharedmedia-3-0/trunk/LibSharedMedia-3.0
+
+ignore:
+  - .github
+  - .luacheckrc
+  - README.md

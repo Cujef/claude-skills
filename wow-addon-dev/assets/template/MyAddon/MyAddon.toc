@@ -1,0 +1,16 @@
+## Interface: 120107
+## Title: MyAddon
+## Notes: One sentence saying what this does for the player.
+## Author: YourName
+## Version: @project-version@
+## Category: Utilities
+## IconTexture: Interface\Icons\INV_Misc_Gear_01
+## SavedVariables: MyAddonDB
+## AddonCompartmentFunc: MyAddon_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: MyAddon_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: MyAddon_OnAddonCompartmentLeave
+
+Locales\enUS.lua
+Core.lua
+Options.lua
+UI\MainFrame.lua

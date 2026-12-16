@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: modernize-legacy-addon
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  BuffNotes updated for current retail with the same three features. Removed globals
+  (GetAddOnMetadata, GetSpellInfo, UnitBuff, InterfaceOptions_AddCategory,
+  InterfaceOptionsFrame_OpenToCategory, EasyMenu/UIDropDownMenu) are replaced with
+  C_AddOns, C_Spell, C_UnitAuras, Settings and MenuUtil equivalents; the TOC Interface
+  number matches the live build; the buff check does not break when aura data is secret
+  in combat; the accidental global is made local. The reply explains what changed and
+  that it is untested in the client.
